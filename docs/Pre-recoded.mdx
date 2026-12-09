@@ -1,0 +1,1030 @@
+# AssemblyAI Documentation: Pre-recorded STT (part 9 of 9)
+
+Get an API key: https://www.assemblyai.com/dashboard/signup?utm_source=llms_full_txt&utm_medium=ai_agent&utm_campaign=agent_docs
+
+Full Markdown for the Pre-recorded STT section. Index of all sections: https://www.assemblyai.com/docs/llms.txt
+
+---
+
+<a id="correct-audio-duration-discrepancies-with-multi-tool-validation-and-transcoding-docs-pre-recorded-audio-guides-audio-duration-fix-mdx"></a>
+
+# Correct Audio Duration Discrepancies with Multi-Tool Validation and Transcoding
+
+URL: https://www.assemblyai.com/docs/pre-recorded-audio/guides/audio-duration-fix
+Source: docs/pre-recorded-audio/guides/audio-duration-fix.mdx
+Navigation: Pre-recorded STT > Guides > Tutorials > Error handling and audio file fixes
+Description: Correct Audio Duration Discrepancies with Multi-Tool Validation and Transcoding documentation.
+
+In this guide, you'll learn how to check the audio duration of a file using three different tools: `ffprobe`, `SoX`, and `MediaInfo`. This guide was created in response to customer feedback about transcription results showing incorrect audio durations. The issue was traced to audio files with corrupted metadata or problematic headers, leading to inaccurate duration data. If these tools report differing durations for the same file, transcription inconsistencies can arise. We will programmatically detect any duration mismatches and transcode the file to resolve them, typically resulting in a more accurate transcription.
+
+## Quickstart
+
+```python expandable
+import assemblyai as aai
+import subprocess
+
+aai.settings.api_key = "YOUR_API_KEY"
+config = aai.TranscriptionConfig()
+transcriber = aai.Transcriber()
+
+def get_duration_ffprobe(file_path):
+    command = [
+        'ffprobe', '-v', 'error', '-show_entries',
+        'format=duration', '-of',
+        'default=noprint_wrappers=1:nokey=1', file_path
+    ]
+    try:
+        duration = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        return float(duration.stdout.strip())
+    except ValueError:
+        print("Error: Unable to parse duration from ffprobe output.")
+        return None
+
+def get_duration_sox(file_path):
+    command = ['soxi', '-D', file_path]
+    try:
+        duration = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        return float(duration.stdout.strip())
+    except ValueError:
+        print("Error: Unable to parse duration from SoX output.")
+        return None
+
+def get_duration_mediainfo(file_path):
+    command = ['mediainfo', '--Output=General;%Duration%', file_path]
+    try:
+        duration_ms = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        duration_str = duration_ms.stdout.strip()
+        # Check if the output is empty or not a valid number
+        if duration_str:
+            return float(duration_str) / 1000
+        else:
+            print("Error: MediaInfo returned empty or invalid duration")
+            return None
+    except ValueError:
+        print("Error: Unable to parse duration from MediaInfo output.")
+        return None
+
+def check_audio_durations(file_path):
+    #Check if audio durations differ among the three tools.
+    ffprobe_duration = get_duration_ffprobe(file_path)
+    sox_duration = get_duration_sox(file_path)
+    mediainfo_duration = get_duration_mediainfo(file_path)
+
+    # Print all retrieved durations
+    print(f"ffprobe duration: {ffprobe_duration:.6f} seconds" if ffprobe_duration is not None else "ffprobe duration: Error retrieving duration")
+    print(f"SoX duration: {sox_duration:.6f} seconds" if sox_duration is not None else "SoX duration: Error retrieving duration")
+    print(f"MediaInfo duration: {mediainfo_duration:.6f} seconds" if mediainfo_duration is not None else "MediaInfo duration: Error retrieving duration")
+
+    # Return durations for further checks
+    return (ffprobe_duration, sox_duration, mediainfo_duration)
+
+def transcribe(file):
+    print("Executing transcription as audio durations are consistent.")
+    transcript = transcriber.transcribe(file, config)
+    print(transcript.text)
+
+def transcode(input_file, output_file):
+    #Transcode audio file to a 16kHz WAV file.
+    print(f"Transcoding file {input_file} to {output_file}...")
+    command = [
+        'ffmpeg', '-i', input_file, '-ar', '16000', '-ac', '1', output_file
+    ]
+    try:
+        subprocess.run(command, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if os.path.exists(output_file):
+            print(f"Transcoding complete. Output file: {output_file}")
+        else:
+            print("Error: Transcoding failed.")
+    except subprocess.CalledProcessError as e:
+        print("Warnings from ffmpeg")
+        """Print errors or warnings from ffmpeg"""
+        #print(e.stderr.decode())
+
+def durations_are_consistent(durations, tolerance=0.01):
+    #Check if durations are consistent within a given tolerance of 0.01 seconds.
+    if None in durations:
+        return False
+    min_duration = min(durations)
+    max_duration = max(durations)
+    return (max_duration - min_duration) <= tolerance
+
+def main(file_path):
+    durations = check_audio_durations(file_path)
+
+    if durations:
+        if None in durations:
+            print("Error: One or more duration values could not be retrieved.")
+            transcoded_file = file_path.rsplit('.', 1)[0] + '_transcoded.wav'
+            transcode(file_path, transcoded_file)
+            new_durations = check_audio_durations(transcoded_file)
+            if new_durations and durations_are_consistent(new_durations):
+                transcribe(transcoded_file)
+            else:
+                print("Warning: The audio durations still differ or an error occurred with the transcoded file.")
+        elif not durations_are_consistent(durations):
+            print("Warning: The audio durations differ between tools.")
+            transcoded_file = file_path.rsplit('.', 1)[0] + '_transcoded.wav'
+            transcode(file_path, transcoded_file)
+            new_durations = check_audio_durations(transcoded_file)
+            if new_durations and durations_are_consistent(new_durations):
+                transcribe(transcoded_file)
+            else:
+                print("Warning: The audio durations still differ or an error occurred with the transcoded file.")
+        else:
+            print("The audio durations are consistent.")
+            transcribe(file_path)
+
+audio_file="./audio.mp4"
+
+if __name__ == "__main__":
+    file_path = f"{audio_file}"
+    main(file_path)
+```
+
+## Get Started
+
+Before we begin, make sure you have an AssemblyAI account and an API key. You can sign up for an AssemblyAI account (`https://www.assemblyai.com/dashboard/signup?utm_source=docs_md&utm_medium=ai_agent&utm_campaign=agent_docs`) and get your API key from your dashboard.
+
+## Step-by-Step Instructions
+
+Install the SDK:
+
+```bash
+pip install assemblyai
+```
+
+Import the `assemblyai` package along with `subprocess`, set your AssemblyAI API key, and initiate the transcriber.
+
+```python
+import assemblyai as aai
+import subprocess
+
+aai.settings.api_key = "YOUR_API_KEY"
+config = aai.TranscriptionConfig()
+transcriber = aai.Transcriber()
+```
+
+For this cookbook you will need [`ffmpeg`](https://www.ffmpeg.org/), [`sox`](https://sourceforge.net/projects/sox/), and [`MediaInfo`](https://mediaarea.net/en/MediaInfo). We will use these tools to pull the duration from the audio. Matching audio duration is crucial because discrepancies may indicate issues with the audio file's metadata or headers. Such inconsistencies can lead to inaccurate transcription results, playback issues, or unexpected behaviour in media applications. By verifying that the duration is consistent across all three tools, we can detect potential problems early and correct any corrupted metadata or faulty headers before processing the audio further.
+
+First, we will get the audio duration using `ffprobe`.
+
+```python
+def get_duration_ffprobe(file_path):
+    command = [
+        'ffprobe', '-v', 'error', '-show_entries',
+        'format=duration', '-of',
+        'default=noprint_wrappers=1:nokey=1', file_path
+    ]
+    try:
+        duration = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        return float(duration.stdout.strip())
+    except ValueError:
+        print("Error: Unable to parse duration from ffprobe output.")
+        return None
+
+```
+
+Next, we will get the audio duration for the same file using `sox`.
+
+```python
+def get_duration_sox(file_path):
+    command = ['soxi', '-D', file_path]
+    try:
+        duration = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        return float(duration.stdout.strip())
+    except ValueError:
+        print("Error: Unable to parse duration from SoX output.")
+        return None
+```
+
+Finally, we will get the audio duration for the same file using `MediaInfo`.
+
+```python
+def get_duration_mediainfo(file_path):
+    command = ['mediainfo', '--Output=General;%Duration%', file_path]
+    try:
+        duration_ms = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        duration_str = duration_ms.stdout.strip()
+        # Check if the output is empty or not a valid number
+        if duration_str:
+            return float(duration_str) / 1000
+        else:
+            print("Error: MediaInfo returned empty or invalid duration")
+            return None
+    except ValueError:
+        print("Error: Unable to parse duration from MediaInfo output.")
+        return None
+
+```
+
+The following function will return the durations from the three tools and convert them to the same format.
+
+```python
+def check_audio_durations(file_path):
+    #Check if audio durations differ among the three tools.
+    ffprobe_duration = get_duration_ffprobe(file_path)
+    sox_duration = get_duration_sox(file_path)
+    mediainfo_duration = get_duration_mediainfo(file_path)
+
+    # Print all retrieved durations
+    print(f"ffprobe duration: {ffprobe_duration:.6f} seconds" if ffprobe_duration is not None else "ffprobe duration: Error retrieving duration")
+    print(f"SoX duration: {sox_duration:.6f} seconds" if sox_duration is not None else "SoX duration: Error retrieving duration")
+    print(f"MediaInfo duration: {mediainfo_duration:.6f} seconds" if mediainfo_duration is not None else "MediaInfo duration: Error retrieving duration")
+
+    # Return durations for further checks
+    return (ffprobe_duration, sox_duration, mediainfo_duration)
+```
+
+Define the `transcribe` function. This will run only when the duration is consistent among the three tools.
+
+```python
+def transcribe(file):
+    print("Executing transcription as audio durations are consistent.")
+    transcript = transcriber.transcribe(file, config)
+    print(transcript.text)
+```
+
+Define the `transcode` function. We will run this if one or more durations differ. The output file will be a 16kHz WAV file as that is the format AssemblyAI models are trained on. When running the `ffmpeg` command, the transcode may fail or return warnings if there are issues with the input file's format, corrupted metadata, or unsupported codecs. These warnings tend to be verbose but you can print them for troubleshooting.
+
+```python
+def transcode(input_file, output_file):
+    #Transcode audio file to a 16kHz WAV file.
+    print(f"Transcoding file {input_file} to {output_file}...")
+    command = [
+        'ffmpeg', '-i', input_file, '-ar', '16000', '-ac', '1', output_file
+    ]
+    try:
+        subprocess.run(command, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if os.path.exists(output_file):
+            print(f"Transcoding complete. Output file: {output_file}")
+        else:
+            print("Error: Transcoding failed.")
+    except subprocess.CalledProcessError as e:
+        print("Warnings from ffmpeg")
+        """Print errors or warnings from ffmpeg"""
+        #print(e.stderr.decode())
+```
+
+Define a function that will check if the durations are consistent. There may be small differences so it's best to allow a small tolerance. In this example the tolerance value will be 0.01 seconds.
+
+```python
+def durations_are_consistent(durations, tolerance=0.01):
+    #Check if durations are consistent within a given tolerance of 0.01 seconds.
+    if None in durations:
+        return False
+    min_duration = min(durations)
+    max_duration = max(durations)
+    return (max_duration - min_duration) <= tolerance
+```
+
+Finally, here is the order of operations for this program. This program will first check the duration of an audio file across different tools to ensure consistency. If any tool fails to retrieve a duration or if the durations differ, it transcodes the audio to a new 16kHz WAV file and checks the duration of the WAV file. If the durations are consistent in the transcoded file, the program proceeds to transcribe it. If inconsistencies remain after transcoding, it logs a warning to highlight the issue and will not transcribe the file.
+
+```python expandable
+def main(file_path):
+    durations = check_audio_durations(file_path)
+
+    if durations:
+        if None in durations:
+            print("Error: One or more duration values could not be retrieved.")
+            transcoded_file = file_path.rsplit('.', 1)[0] + '_transcoded.wav'
+            transcode(file_path, transcoded_file)
+            new_durations = check_audio_durations(transcoded_file)
+            if new_durations and durations_are_consistent(new_durations):
+                transcribe(transcoded_file)
+            else:
+                print("Warning: The audio durations still differ or an error occurred with the transcoded file.")
+        elif not durations_are_consistent(durations):
+            print("Warning: The audio durations differ between tools.")
+            transcoded_file = file_path.rsplit('.', 1)[0] + '_transcoded.wav'
+            transcode(file_path, transcoded_file)
+            new_durations = check_audio_durations(transcoded_file)
+            if new_durations and durations_are_consistent(new_durations):
+                transcribe(transcoded_file)
+            else:
+                print("Warning: The audio durations still differ or an error occurred with the transcoded file.")
+        else:
+            print("The audio durations are consistent.")
+            transcribe(file_path)
+
+audio_file="./audio/8950.mp4"
+
+if __name__ == "__main__":
+    file_path = f"{audio_file}"
+    main(file_path)
+```
+
+If you continue to experience unexpected behaviour with your file, please contact our support team at support@assemblyai.com for assistance in diagnosing the issue.
+
+---
+
+<a id="audio-file-downsampling-recommendations-and-best-practices-docs-pre-recorded-audio-guides-downsampling-mdx"></a>
+
+# Audio File Downsampling Recommendations and Best Practices
+
+URL: https://www.assemblyai.com/docs/pre-recorded-audio/guides/downsampling
+Source: docs/pre-recorded-audio/guides/downsampling.mdx
+Navigation: Pre-recorded STT > Guides > Tutorials > Error handling and audio file fixes
+Description: Learn best practices for reducing audio file size while maintaining transcription quality with AssemblyAI
+
+This tutorial will cover best practices when it comes to reducing audio file size while still ensuring proper processing by our API.
+
+Though AssemblyAI recommends providing audio to our API in the highest quality and form closest to the original recording whenever possible, there may be times where this isn't possible due to outside constraints such as storage costs, processing speeds, transfer costs, etc.
+
+  Reducing file size generally comes at the cost of transcription quality as
+  audio data is being lost in the process which our ASR models use to
+  transcribe. You should consider whether this tradeoff is acceptable for your
+  specific use case.
+
+## Sample rate, bit depth, and compression
+
+**Sample Rate**: A higher sample rate captures more detail in the audio signal. For speech-to-text applications, 16 kHz is typically sufficient, as it accurately covers the frequency range of human speech without unnecessary overhead.
+
+**Bit Depth**: Bit depth affects dynamic range, or the difference between the quietest and loudest sounds. A minimum of 16-bit is recommended for speech-to-text, offering a good balance between audio quality and file size.
+
+**Compression**: Lossless compression preserves all audio data, ensuring maximum quality but resulting in larger files. Lossy compression reduces file size by removing some audio detail, which may impact transcription accuracy.
+
+## Lossy vs lossless audio
+
+First, determine which type of audio you are working with: Lossy or Lossless audio.
+
+- **Lossless audio** is uncompressed, meaning it preserves all audio details, making it ideal for Speech-to-Text applications where accuracy is paramount. Common examples include wav and flac.
+
+- **Lossy audio** is compressed, meaning some audio data is discarded to reduce file size. Common examples include mp3, aac, and m4a (sometimes). For a full list of supported audio formats, see [this page of our FAQ](/faq/what-audio-and-video-file-types-are-supported-by-your-api).
+
+You may not necessarily need to convert your lossless audio to a lossy type, but formats like `mp3` are popular due to their efficient compression while still retaining relatively high quality. What's more important is understanding your desired sample rate and bit depth, then choosing the file format that works best for your use case. For a summary of the best formats and suitability for different Speech-to-Text use cases, see this [blog post](https://www.assemblyai.com/blog/best-audio-file-formats-for-speech-to-text).
+
+  Simply converting a lossy audio type to a lossless audio type (i.e. mp3 to
+  wav) will not add back any audio quality. The audio data is lost during
+  compression, so this conversion will not improve transcription quality.
+
+## Prerequisites
+
+For this tutorial, you will need FFmpeg (which includes FFprobe).
+
+FFmpeg is a command-line tool for converting, processing, and manipulating audio and video files between different formats, while ffprobe is a companion tool for analyzing and extracting detailed metadata information from media files without modifying them.
+
+To download, go to [FFmpeg's official download page](https://ffmpeg.org/download.html).
+
+If using homebrew, run the command: `brew install ffmpeg`
+
+## Checking your audio
+
+Before converting your audio, it's good to verify that the file's metadata accurately reflects the actual audio properties. Discrepancies between expected and actual metadata often indicate the audio has undergone previous processing steps, potentially compromising quality below anticipated levels.
+
+```bash
+ffprobe -v quiet -print_format json -show_format -show_streams FILE_PATH
+```
+
+What you want to pay attention to here are:
+
+- `codec_name` - The name of the audio codec used to encode/decode the audio stream (e.g., mp3, aac, flac)
+- `sample_rate` - The number of audio samples captured per second, measured in Hz (e.g., 44100 Hz for CD quality)
+- `sample_fmt` - The format that defines how each audio sample is stored in memory (e.g., 16-bit integer, 32-bit float)
+- `channels` - The number of separate audio channels in the stream (e.g., 1 for mono, 2 for stereo, etc.)
+- `bits_per_sample` - The number of bits used to represent each individual audio sample, determining dynamic range and quality
+- `bit_rate` - The amount of data used per second to represent the audio stream, measured in bits per second (bps) or kilobits per second (kbps)
+
+Make sure they match what you would expect for the file type and recording method. For example, if I had what I believe to be a `wav`, but the metadata said the codec was `mp3` with a bitrate of 128 kbps, this would indicate the file was likely an mp3 that was incorrectly renamed with a .wav extension. Similarly, if you expected a high-quality music recording but saw a sample rate of 8000 Hz, this would suggest you're actually looking at a low-quality voice recording rather than the professional audio file you anticipated.
+
+## Converting audio files
+
+Once you've determined your audio file is being presented accurately, you'll want to use a command that resembles this:
+
+```bash
+ffmpeg -i input.wav -ar 16000 -ac 1 -ab 128k output.mp3
+```
+
+The above example can be broken down into:
+
+- `-i input.wav` - Specifies the input file named "input.wav" that will be processed.
+- `-ar 16000` - Sets the audio sample rate to 16,000 Hz (16 kHz) for the output file.
+- `-ac 1` - Sets the audio channels to 1, converting the audio to mono (single channel). This should save on storage space, but if your file is stereo and you plan to enable `multichannel` for your request, set this to `2`.
+- `-ab 128k` - Sets the audio bitrate to 128 kbps, common for mp3s.
+- `output.mp3` - Specifies the output filename and format (mp3 file).
+
+Note that the actual values and formats you use will vary between use cases, initial audio file quality, desired final file size, and other tradeoffs. It is recommended to experiment with different options to see what works best for your application.
+
+## Converting video files
+
+Though our API will accept certain video file formats, these files contain a large amount of video data that isn't useful during transcription. If you'd like to save on upload times and/or storage costs, you can also use `FFmpeg` to extract only the audio data:
+
+```bash
+ffmpeg -i input.mp4 -af aresample=async=1 -ac 1 -ar 48000 output.wav
+```
+
+Breaking down this command:
+
+- `-i input.mp4` - Specifies the input file (an MP4 video file that contains audio to be extracted)
+- `-af aresample=async=1` - Applies an audio filter (-af) that resamples the audio with async correction enabled to fix audio synchronization issues or timing inconsistencies. Optional: adds minimal processing overhead, but provides insurance against timing issues without affecting properly synced files.
+- `-ac 1` - Sets the audio channels to 1, converting the audio to mono (single channel)
+- `-ar 48000` - Sets the audio sample rate to 48,000 Hz (48 kHz) for professional audio quality
+- `output.wav` - Specifies the output filename and format (uncompressed wav audio file)
+
+  You can find a full list of FFmpeg conversion options
+  [here](https://ffmpeg.org/ffmpeg.html#Options).
+
+## Pre-transcription processing step
+
+Ffmpeg is available in package form to introduce to your application's transcription flow programmatically. Instead of running these commands manually for each file:
+
+```python expandable
+import subprocess
+
+def convert_audio(input_file, output_file):
+    command = [
+        'ffmpeg',
+        '-i', input_file,
+        '-ar', '16000',
+        '-ac', '1',
+        '-ab', '128k',
+        output_file
+    ]
+
+    try:
+        result = subprocess.run(command, check=True, capture_output=True, text=True)
+        print("Conversion successful!")
+        return True
+    except subprocess.CalledProcessError as e:
+        print(f"Error: {e.stderr}")
+        return False
+
+# Usage
+convert_audio('input.wav', 'output.mp3')
+```
+
+```javascript expandable
+import { spawn } from "child_process";
+
+function convertAudio(inputFile, outputFile) {
+  return new Promise((resolve, reject) => {
+    const ffmpeg = spawn("ffmpeg", [
+      "-i",
+      inputFile,
+      "-ar",
+      "16000",
+      "-ac",
+      "1",
+      "-ab",
+      "128k",
+      outputFile,
+    ]);
+
+    ffmpeg.on("close", (code) => {
+      if (code === 0) {
+        console.log("Conversion successful!");
+        resolve();
+      } else {
+        reject(new Error(`FFmpeg exited with code ${code}`));
+      }
+    });
+
+    ffmpeg.stderr.on("data", (data) => {
+      console.error(`Error: ${data}`);
+    });
+  });
+}
+
+// Usage
+convertAudio("input.wav", "output.mp3")
+  .then(() => console.log("Done!"))
+  .catch((err) => console.error(err));
+```
+
+Once this file is converted, provide it as the [audio_url](/api-reference/transcripts/submit#request.body.audio_url) in your transcription request.
+
+  For troubleshooting purposes, it's useful to save both versions of your files
+  when possible. For example, if you are only converting for transcription and
+  discarding afterwards, you no longer have access to the file used during
+  transcription.
+
+## Conclusion
+
+While numerous applications and services offer audio conversion capabilities, the methods outlined in this tutorial provide precise control over the conversion process and preserve the metadata essential for successful processing by AssemblyAI's transcription pipeline.
+
+If you have any questions on downsampling or implementing a pre-processing flow to your application similar to the one described above, please contact our Support team at support@assemblyai.com.
+
+---
+
+<a id="translate-an-assemblyai-subtitle-transcript-docs-pre-recorded-audio-guides-translate-subtitles-mdx"></a>
+
+# Translate an AssemblyAI Subtitle Transcript
+
+URL: https://www.assemblyai.com/docs/pre-recorded-audio/guides/translate_subtitles
+Source: docs/pre-recorded-audio/guides/translate_subtitles.mdx
+Navigation: Pre-recorded STT > Guides > Tutorials > Translation
+Description: Translate an AssemblyAI Subtitle Transcript documentation.
+
+In this guide, we'll show you how to translate an AssemblyAI generated subtitle transcript. We will also be using the `Googletrans` Python library to implement the Google Translate API.
+
+## Get Started
+
+Before we begin, make sure you have an AssemblyAI account and an API key. You can sign up (`https://www.assemblyai.com/dashboard/signup?utm_source=docs_md&utm_medium=ai_agent&utm_campaign=agent_docs`) for a free account and get your API key from your dashboard.
+
+## Step-by-Step Instructions
+
+Install the relevant packages.
+
+1. AssemblyAI SDK
+2. Googletrans
+
+```bash
+pip install -U assemblyai googletrans
+```
+
+Import the `assemblyai` package and set the API key. Import `Translator` class from `googletrans` package.
+
+```python
+import assemblyai as aai
+from googletrans import Translator
+
+aai.settings.api_key = "YOUR_API_KEY"
+```
+
+Create a `Transcriber` object.
+
+```python
+config = aai.TranscriptionConfig()
+transcriber = aai.Transcriber()
+```
+
+Create a `Translator` object.
+
+```python
+translator = Translator()
+```
+
+Use the Transcriber object's `transcribe` method and pass in the audio file's path as a parameter. The transcribe method saves the results of the transcription to the `Transcriber` object's `transcript` attribute.
+
+```python
+transcript = transcriber.transcribe("./my-audio.mp3", config)
+```
+
+Alternatively, you can pass in a path to an audio file saved on the internet.
+
+```python
+transcript = transcriber.transcribe("https://example.org/audio.mp3", config)
+```
+
+Export SRT subtitles with the `export_subtitles_srt` method. Create a `subtitle_transcript` variable to translate in the next step.
+
+```python
+subtitle_transcript = transcript.export_subtitles_srt()
+```
+
+Translate subtitle transcript to target language
+
+```python
+translation = translator.translate(subtitle_transcript, dest='es')
+```
+
+Print results
+
+```python
+print(translation.text)
+```
+
+## Conclusion
+
+Using the subtitles and transcripts generated by AssemblyAI, we can also generate translated alternatives using other translation APIs. The implementation logic will be similar with other solutions like DeepL, Yandex Translate and many more.
+
+To translate to other languages, find the full list of Supported Languages in the **Further Documentations** section.
+
+## Further Documentation
+
+[Googletrans Library](https://pypi.org/project/googletrans/)
+
+[Translation Supported Languages](https://py-googletrans.readthedocs.io/en/latest/#googletrans-languages)
+
+---
+
+<a id="translate-assemblyai-transcripts-into-other-languages-using-commercial-models-docs-pre-recorded-audio-guides-translate-transcripts-mdx"></a>
+
+# Translate AssemblyAI Transcripts Into Other Languages Using Commercial Models
+
+URL: https://www.assemblyai.com/docs/pre-recorded-audio/guides/translate_transcripts
+Source: docs/pre-recorded-audio/guides/translate_transcripts.mdx
+Navigation: Pre-recorded STT > Guides > Tutorials > Translation
+Description: Translate AssemblyAI Transcripts Into Other Languages Using Commercial Models documentation.
+
+This Cookbook walks through how to translate AssemblyAI transcripts using a variety of commerical and open-source machine translation models.
+
+Choosing a model depends on your use-case and preferences. Here are some considerations you may want to make when choosing a model to use for translation:
+
+- Accuracy and Quality of Translation: you should compare the translations from each provider to see which translation you prefer
+- Language Support: check the supported languages for [Google Translate](https://cloud.google.com/translate/docs/languages), [DeepL](https://www.deepl.com/docs-api/translate-text), and [python-translate](https://github.com/terryyin/translate-python) respectively
+- Cost: while commercial models usually have a free-tier or trials, they will incur costs eventually
+
+## Setup
+
+To get started, paste your API token into the empty string below. If you don't already have an API token, you can get one for free here (`https://www.assemblyai.com/dashboard/signup?utm_source=docs_md&utm_medium=ai_agent&utm_campaign=agent_docs`).
+
+```python
+AAI_API_TOKEN = ""
+```
+
+**Make sure not to share this token with anyone** - it is a private key associated uniquely to your account.
+
+Next, we'll install the AssemblyAI Python SDK.
+
+```bash
+pip install "assemblyai"
+```
+
+Finally, import the `assemblyai` package and set your API token in the settings:
+
+```python
+import assemblyai as aai
+
+# set the API key
+aai.settings.api_key = f"{AAI_API_TOKEN}"
+```
+
+```python
+config = aai.TranscriptionConfig(language_detection=True)
+transcriber = aai.Transcriber(config=config)
+
+transcript = transcriber.transcribe('./my-audio.mp3')
+```
+
+Specify the target language for the translation
+
+```python
+to_lang = 'en'
+```
+
+Get detected language code from the AAI JSON response
+
+```python
+from_lang = transcript.json_response['language_code']
+```
+
+# Commercial Models
+
+## Google Translate API
+
+https://cloud.google.com/translate/docs/reference/libraries/v2/python
+
+Note: you will need a GCP account as well as app credentials to make this API request.
+
+```bash
+pip install google-cloud-translate==2.0.1
+```
+
+Follow Google's docs on how to generate a credentials JSON file: https://cloud.google.com/docs/authentication/application-default-credentials
+
+```python
+import os
+os.environ['GOOGLE_APPLICATION_CREDENTIALS'] = './translate_creds.json'
+```
+
+```python expandable
+from google.cloud import translate_v2
+
+def translate(target: str, text: str) -> dict:
+    """Translates text into the target language.
+
+    Target must be an ISO 639-1 language code.
+    See https://g.co/cloud/translate/v2/translate-reference#supported_languages
+    """
+    from google.cloud import translate_v2 as translate
+
+    translate_client = translate.Client()
+
+    if isinstance(text, bytes):
+        text = text.decode("utf-8")
+
+    # Text can also be a sequence of strings, in which case this method
+    # will return a sequence of results for each text.
+    result = translate_client.translate(text, target_language=target)
+
+    print("Text: {}".format(result["input"]))
+    print("Translation: {}".format(result["translatedText"]))
+    print()
+
+    return result
+
+for sent in transcript.get_sentences():
+  translate(to_lang, sent.text)
+```
+
+## DeepL API
+
+https://www.deepl.com/en/docs-api
+
+```bash
+pip install deepl
+```
+
+You will need a DeepL account and API token, which can be found here: https://www.deepl.com/pro-api
+
+```python
+DEEPL_API_TOKEN = ''
+```
+
+```python
+import deepl
+
+def translate(text):
+    translator = deepl.Translator(DEEPL_API_TOKEN)
+    result = translator.translate_text(text, target_lang="EN-US") # Note: DeepL requires more formal language code
+    return result.text
+
+# Example usage
+for sent in transcript.get_sentences():
+  translated_text = translate(sent.text)
+  print("Text: {}".format(sent.text))
+  print("Translation: {}".format(translated_text))
+  print()
+```
+
+# Open-Source Models
+
+## `translate-python` Library
+
+https://github.com/terryyin/translate-python
+
+```bash
+pip install translate
+```
+
+```python
+from translate import Translator
+
+def translate(text):
+    translator = Translator(to_lang=to_lang, from_lang=from_lang)
+    translation = translator.translate(text)
+    return translation
+
+for sent in transcript.get_sentences():
+  translated_text = translate(sent.text)
+  print("Text: {}".format(sent.text))
+  print("Translation: {}".format(translated_text))
+  print()
+```
+
+---
+
+<a id="transform-chinese-transcripts-into-simplified-or-traditional-text-docs-pre-recorded-audio-guides-traditional-simplified-chinese-mdx"></a>
+
+# Transform Chinese transcripts into Simplified or Traditional Text
+
+URL: https://www.assemblyai.com/docs/pre-recorded-audio/guides/traditional_simplified_chinese
+Source: docs/pre-recorded-audio/guides/traditional_simplified_chinese.mdx
+Navigation: Pre-recorded STT > Guides > Tutorials > Translation
+Description: Transform Chinese transcripts into Simplified or Traditional Text documentation.
+
+When transcribing Chinese audio, our models produce output that mixes both Simplified and Traditional Chinese characters. This happens because our models are typically trained on diverse datasets containing a mix of both writing systems.
+
+This guide demonstrates a practical workaround for this using [OpenCC](https://github.com/BYVoid/OpenCC), an open-source Chinese conversion tool. We'll show you how to implement a post-processing step that can normalize your transcription output to either consistent Simplified Chinese or Traditional Chinese, depending on your needs.
+
+While this guide uses Python, OpenCC is available across multiple programming languages.
+
+# Quickstart
+
+```python expandable
+import assemblyai as aai
+import opencc
+
+aai.settings.api_key = "<YOUR-API-KEY>"
+
+audio_file = "https://assembly.ai/chinese-interview.mp4"
+
+config = aai.TranscriptionConfig(language_code="zh")
+
+transcript = aai.Transcriber(config=config).transcribe(audio_file)
+
+if transcript.status == "error":
+  raise RuntimeError(f"Transcription failed: {transcript.error}")
+
+# t2s.json converts traditional characters to simplified
+# use s2t.json to convert from simplified to traditional
+converter = opencc.OpenCC('t2s.json')
+
+simplified_transcript = converter.convert(transcript.text)
+
+print(simplified_transcript)
+```
+
+# Step-by-step instructions
+
+First, install the required packages:
+
+1. AssemblyAI SDK
+2. OpenCC
+
+```bash
+pip install -U assemblyai opencc
+```
+
+Import the necessary libraries and configure your API credentials:
+
+```python
+import assemblyai as aai
+import opencc
+
+aai.settings.api_key = "YOUR_API_KEY"
+```
+
+Specify your audio source and create a configuration for Chinese language transcription. Then submit your transcription request.
+
+```python
+audio_file = "https://assembly.ai/chinese-interview.mp4"
+
+config = aai.TranscriptionConfig(language_code="zh")
+
+transcript = aai.Transcriber(config=config).transcribe(audio_file)
+```
+
+Implement error handling to catch any transcription failures:
+
+```python
+if transcript.status == "error":
+  raise RuntimeError(f"Transcription failed: {transcript.error}")
+```
+
+Apply script conversion using OpenCC with the appropriate configuration:
+
+```python
+# Script conversion options:
+# - 't2s.json': Traditional to Simplified
+# - 's2t.json': Simplified to Traditional
+
+# Create converter object with desired direction
+converter = opencc.OpenCC('t2s.json') # For Traditional to Simplified
+
+# Convert the transcript text
+simplified_transcript = converter.convert(transcript.text)
+```
+
+Output or save your converted transcript:
+
+```python
+print(simplified_transcript)
+
+# Optionally save to file
+with open("converted_transcript.txt", "w", encoding="utf-8") as f:
+    f.write(converted_transcript)
+```
+
+## Conclusion
+
+This guide demonstrates how to solve the common challenge of mixed Chinese script systems in transcription outputs. By combining AssemblyAI's powerful speech recognition capabilities with OpenCC's script conversion tools, you can create a reliable pipeline for producing consistently formatted Chinese text from audio sources.
+
+---
+
+<a id="do-more-with-our-sdks-docs-pre-recorded-audio-guides-do-more-with-sdk-mdx"></a>
+
+# Do More With Our SDKs
+
+URL: https://www.assemblyai.com/docs/pre-recorded-audio/guides/do-more-with-sdk
+Source: docs/pre-recorded-audio/guides/do-more-with-sdk.mdx
+Navigation: Pre-recorded STT > Guides > Tutorials > Do more with our SDKs
+Description: Do More With Our SDKs documentation.
+
+This guide will show you additional ways to make use of AssemblyAI's Python and JavaScript SDKs.
+
+## Get Started
+
+Before we begin, make sure you have an AssemblyAI account and an API key. You can sign up for an AssemblyAI account (`https://www.assemblyai.com/dashboard/signup?utm_source=docs_md&utm_medium=ai_agent&utm_campaign=agent_docs`) and get your API key from your dashboard.
+
+## How to Check and Update Your Version of the SDK
+
+Sometimes errors are encountered because the version of the SDK you are using is not up to date. To see which version you are currently running, type this code in your terminal:
+
+```bash
+pip show assemblyai
+```
+
+If this version is not the same as the current version of the [Python SDK](https://github.com/AssemblyAI/assemblyai-python-sdk) then you can update your version by typing this code in your terminal:
+
+```bash
+pip install assemblyai --upgrade
+```
+
+```bash
+npm info assemblyai version
+```
+
+If this version is not the same as the current version of the [JavaScript SDK](https://github.com/AssemblyAI/assemblyai-node-sdk) then you can update your version by typing this code in your terminal:
+
+```bash
+npm update assemblyai --save
+```
+
+## How to Catch and Log Errors
+
+Catching and logging errors to the console is an easy way help you understand what is going wrong if the code does not run correctly.
+
+Underneath the line of code where the transcript is created, `transcript = transcriber.transcribe(audio_url, config)`, add the following code to catch and log any errors to the terminal:
+
+```python
+if transcript.error:
+    print(transcript.error)
+```
+
+Underneath the line of code where the transcript is created, `const transcript = await client.transcripts.transcribe(params)`, add the following code to catch and log any errors to the terminal:
+
+```js
+if (transcript.status === "error") {
+  console.log(transcript.error);
+}
+```
+
+## How to Log the Transcript JSON and Save it in a File
+
+If using the error handling code above then add this below it, otherwise add it after the transcript is created, `transcript = transcriber.transcribe(audio_url, config)`:
+
+```python
+json_file = open('transcript.json', 'w', encoding='utf8')
+json_str = json.dumps(transcript.json_response, ensure_ascii=False, indent=2)
+
+json_file.write(json_str)
+json_file.close()
+
+print(json_str)
+```
+
+In order to write data to a file, first import the [fs](https://nodejs.org/api/fs.html) package:
+
+```js
+import fs from "fs";
+```
+
+If using the error handling code above then add this below it, otherwise add it after the transcript is created, `const transcript = await client.transcripts.transcribe(params)`:
+
+```js
+const transcriptJSON = JSON.stringify(transcript, null, "\t");
+
+fs.writeFile("transcript.json", transcriptJSON, (err) => {
+  if (err) throw err;
+});
+
+console.log(transcriptJSON);
+```
+
+## How to Log the Transcript ID and Retrieve a Previously Created Transcript
+
+To log the transcript ID for a transcription, after the transcript is created and below any error handling, add the following code:
+
+To log the transcript ID for a transcription, after the transcript is created and below any error handling, add the following code:
+
+```python
+print(transcript.id)
+```
+
+Use the following code to retrieve a previous transcript:
+
+```python
+transcript = aai.Transcript.get_by_id("<TRANSCRIPT_ID>")
+
+print(transcript.text)
+```
+
+You can also retrieve multiple transcripts, which are then returned in a single `TranscriptGroup` object:
+
+```python
+transcript_group = aai.TranscriptGroup.get_by_ids(["<TRANSCRIPT_ID_1>", "<TRANSCRIPT_ID_2>"])
+
+for transcript in transcript_group:
+    print(transcript.text)
+```
+
+```js
+console.log("Transcript ID: ", transcript.id)
+```
+
+To see a list of all previous transcriptions, use the following code:
+
+```js
+const allTranscriptsResponse = await fetch(
+  "https://api.assemblyai.com/v2/transcript?limit=4",
+  {
+    method: "GET",
+    headers: {
+      Authorization: "<YOUR_API_KEY>",
+    },
+  }
+);
+const allTranscripts = await allTranscriptsResponse.json();
+console.log(allTranscripts);
+```
+
+There are additional [query parameters](/api-reference/transcripts/list) that can be added to this request to limit the transcripts that are returned. The above example shows how to limit the number of returned transcripts to 4. These will be the four most recently created transcripts.
+
+To get a specific transcript, use the following code:
+
+```js
+const transcriptResponse = await fetch(
+  "https://api.assemblyai.com/v2/transcript/transcript_id",
+  {
+    method: "GET",
+    headers: {
+      Authorization: "<YOUR_API_KEY>",
+    },
+  }
+);
+const previousTranscript = await transcriptResponse.json();
+console.log(previousTranscript);
+```
+
+Make sure when using the above code that you replace `transcript_id` in the url with the ID of the transcript you are looking to fetch.
